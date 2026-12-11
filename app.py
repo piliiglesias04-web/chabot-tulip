@@ -2,6 +2,7 @@ import hmac
 import os
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
 import streamlit as st
@@ -10,8 +11,8 @@ from google.genai import errors, types
 
 TITULO = "Asistente de consultas"
 STORE = "chatbot-publico"
-MODELO = "gemini-3.8-flash"
-RESPALDO = "gemini-3.5-flash-lite"  # si el principal está saturado
+MODELO = "gemini-3.5-flash-lite"  # rápido
+RESPALDO = "gemini-3.8-flash"  # si el principal está saturado
 MAX_POR_SESION = 20
 MAX_POR_DIA = 500  # tope global para cuidar el presupuesto
 NO_SE = "No encontré esa información en los documentos cargados."
@@ -59,7 +60,7 @@ def subir(archivo):
             config={"display_name": archivo.name},
         )
         while not op.done:
-            time.sleep(3)
+            time.sleep(1)
             op = client.operations.get(op)
         if op.error:
             raise RuntimeError(op.error)
@@ -67,43 +68,61 @@ def subir(archivo):
         os.remove(tmp.name)
 
 
-def generar(historial):
-    config = types.GenerateContentConfig(
+def config_gen(pensar):
+    kw = {}
+    if pensar:
+        kw["thinking_config"] = types.ThinkingConfig(thinking_level="low")
+    return types.GenerateContentConfig(
         system_instruction=INSTRUCCIONES,
         tools=[types.Tool(file_search=types.FileSearch(
             file_search_store_names=[store_name]))],
+        **kw,
     )
-    intentos = [MODELO, MODELO, RESPALDO, RESPALDO]
-    for i, modelo in enumerate(intentos):
+
+
+def stream_respuesta(historial, fuentes):
+    """Va entregando el texto a medida que llega; junta las fuentes."""
+    intentos = [MODELO, RESPALDO, MODELO, RESPALDO]
+    pensar = True
+    i = 0
+    while i < len(intentos):
+        modelo = intentos[i]
+        empezo = False
         try:
-            return client.models.generate_content(
-                model=modelo, contents=historial, config=config)
+            for ch in client.models.generate_content_stream(
+                    model=modelo, contents=historial, config=config_gen(pensar)):
+                if not ch.candidates:
+                    continue
+                cand = ch.candidates[0]
+                meta = cand.grounding_metadata
+                for c in (meta.grounding_chunks if meta else None) or []:
+                    if c.retrieved_context and c.retrieved_context.title:
+                        fuentes.add(c.retrieved_context.title)
+                if ch.text:
+                    empezo = True
+                    yield ch.text
+            return
         except errors.APIError as e:
-            ultimo = i == len(intentos) - 1
-            if e.code not in (429, 500, 503) or ultimo:
+            if empezo:
+                raise
+            if e.code == 400 and pensar:  # ese modelo no admite ajustar el pensamiento
+                pensar = False
+                continue
+            if e.code not in (429, 500, 503) or i == len(intentos) - 1:
                 raise
             print(f"Reintentando ({modelo}: {e.code})", flush=True)
-            time.sleep(2 * (i + 1))
+            time.sleep(1)
+            i += 1
 
 
-def responder(mensajes):
-    historial = [
+def historial_de(mensajes):
+    return [
         types.Content(
             role="user" if m["role"] == "user" else "model",
             parts=[types.Part(text=m["content"])],
         )
-        for m in mensajes[-7:]
+        for m in mensajes[-5:]
     ]
-    r = generar(historial)
-    meta = r.candidates[0].grounding_metadata if r.candidates else None
-    chunks = (meta.grounding_chunks if meta else None) or []
-    fuentes = sorted({c.retrieved_context.title for c in chunks
-                      if c.retrieved_context and c.retrieved_context.title})
-    # Sin fuente en los documentos no mostramos la respuesta
-    if not fuentes or not r.text:
-        print(f"SIN RESPUESTA: {mensajes[-1]['content']}", flush=True)
-        return NO_SE
-    return f"{r.text}\n\n**Fuentes:** {', '.join(fuentes)}"
 
 
 def panel_admin():
@@ -122,13 +141,18 @@ def panel_admin():
             accept_multiple_files=True,
         )
         if st.button("Subir", disabled=not archivos):
-            for a in archivos:
-                with st.spinner(f"Procesando {a.name}..."):
-                    try:
-                        subir(a)
-                        st.success(a.name)
-                    except Exception as e:
-                        st.error(f"{a.name}: {e}")
+            def tarea(a):
+                try:
+                    subir(a)
+                    return a.name, None
+                except Exception as e:
+                    return a.name, e
+
+            with st.spinner("Procesando archivos..."):
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    resultados = list(pool.map(tarea, archivos))
+            for nombre, err in resultados:
+                st.error(f"{nombre}: {err}") if err else st.success(nombre)
 
         st.subheader("Documentos cargados")
         for doc in client.file_search_stores.documents.list(parent=store_name):
@@ -154,15 +178,26 @@ if pregunta := st.chat_input("Escribí tu consulta", max_chars=1000):
         st.stop()
     st.chat_message("user").markdown(pregunta)
     mensajes.append({"role": "user", "content": pregunta})
-    with st.chat_message("assistant"), st.spinner("Buscando..."):
+    with st.chat_message("assistant"):
+        lugar = st.empty()
+        lugar.markdown("Buscando...")
+        fuentes, texto = set(), ""
         try:
-            texto = responder(mensajes)
+            for trozo in stream_respuesta(historial_de(mensajes), fuentes):
+                texto += trozo
+                lugar.markdown(texto + " ▌")
         except Exception as e:
             mensajes.pop()
             print(f"ERROR: {e}", flush=True)
+            lugar.empty()
             st.error("No pude responder ahora. Probá de nuevo.")
             st.stop()
-        st.markdown(texto)
+        if not fuentes or not texto.strip():
+            print(f"SIN RESPUESTA: {pregunta}", flush=True)
+            texto = NO_SE
+        else:
+            texto = f"{texto}\n\n**Fuentes:** {', '.join(sorted(fuentes))}"
+        lugar.markdown(texto)
     mensajes.append({"role": "assistant", "content": texto})
     st.session_state["usadas"] = st.session_state.get("usadas", 0) + 1
     contador()["n"] += 1
