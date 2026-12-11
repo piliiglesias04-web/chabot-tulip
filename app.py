@@ -74,6 +74,7 @@ def config_gen(pensar):
         kw["thinking_config"] = types.ThinkingConfig(thinking_level="low")
     return types.GenerateContentConfig(
         system_instruction=INSTRUCCIONES,
+        max_output_tokens=600,
         tools=[types.Tool(file_search=types.FileSearch(
             file_search_store_names=[store_name]))],
         **kw,
@@ -88,6 +89,8 @@ def stream_respuesta(historial, fuentes):
     while i < len(intentos):
         modelo = intentos[i]
         empezo = False
+        t0 = time.time()
+        primero = None
         try:
             for ch in client.models.generate_content_stream(
                     model=modelo, contents=historial, config=config_gen(pensar)):
@@ -100,7 +103,11 @@ def stream_respuesta(historial, fuentes):
                         fuentes.add(c.retrieved_context.title)
                 if ch.text:
                     empezo = True
+                    if primero is None:
+                        primero = time.time() - t0
                     yield ch.text
+            print(f"TIEMPO {modelo}: primer texto {primero or 0:.1f}s, "
+                  f"total {time.time() - t0:.1f}s", flush=True)
             return
         except errors.APIError as e:
             if empezo:
@@ -110,7 +117,8 @@ def stream_respuesta(historial, fuentes):
                 continue
             if e.code not in (429, 500, 503) or i == len(intentos) - 1:
                 raise
-            print(f"Reintentando ({modelo}: {e.code})", flush=True)
+            print(f"Reintentando ({modelo}: {e.code} a los {time.time() - t0:.1f}s)",
+                  flush=True)
             time.sleep(1)
             i += 1
 
@@ -190,7 +198,14 @@ if pregunta := st.chat_input("Escribí tu consulta", max_chars=1000):
             mensajes.pop()
             print(f"ERROR: {e}", flush=True)
             lugar.empty()
-            st.error("No pude responder ahora. Probá de nuevo.")
+            codigo = getattr(e, "code", None)
+            if codigo == 429:
+                st.warning("Hay muchas consultas en este momento. "
+                           "Probá de nuevo en 1 minuto.")
+            elif codigo == 503:
+                st.warning("El servicio está ocupado. Probá de nuevo en unos segundos.")
+            else:
+                st.error("No pude responder ahora. Probá de nuevo.")
             st.stop()
         if not fuentes or not texto.strip():
             print(f"SIN RESPUESTA: {pregunta}", flush=True)
