@@ -16,8 +16,12 @@ MAX_POR_SESION = 20
 MAX_POR_DIA = 500  # tope global para cuidar el presupuesto
 NO_SE = "No encontré esa información en los documentos cargados."
 INSTRUCCIONES = (
-    "Respondé en español, claro y breve, usando solamente los documentos. "
-    f"Si la respuesta no está en ellos, contestá exactamente: {NO_SE}"
+    "Sos el asistente de consultas de la organización dueña de los documentos cargados. "
+    "Toda pregunta se refiere a esa organización y a esos documentos, aunque no la nombre "
+    "(por ejemplo, 'el teléfono' es el de la organización). "
+    "ANTES de responder, SIEMPRE buscá en los documentos. "
+    "Respondé en español, claro y breve, usando solamente lo que dicen. "
+    f"Si después de buscar no está la respuesta, contestá exactamente: {NO_SE}"
 )
 
 st.set_page_config(page_title=TITULO, page_icon="💬")
@@ -126,13 +130,17 @@ def stream_respuesta(historial, fuentes):
 
 
 def historial_de(mensajes):
-    return [
+    historial = [
         types.Content(
             role="user" if m["role"] == "user" else "model",
             parts=[types.Part(text=m["content"])],
         )
         for m in mensajes[-5:]
     ]
+    # la última consulta lleva una orden explícita de buscar en los documentos
+    ultimo = historial[-1].parts[0]
+    ultimo.text = f"Buscá en los documentos cargados y respondé esta consulta: {ultimo.text}"
+    return historial
 
 
 def panel_admin():
@@ -210,7 +218,7 @@ if pregunta := st.chat_input("Escribí tu consulta", max_chars=1000):
                 st.error("No pude responder ahora. Probá de nuevo.")
             st.stop()
         if not fuentes or not texto.strip():
-            print(f"SIN RESPUESTA: {pregunta}", flush=True)
+            print(f"SIN RESPUESTA: {pregunta} | TEXTO: {texto[:150]!r}", flush=True)
             texto = NO_SE
         else:
             texto = f"{texto}\n\n**Fuentes:** {', '.join(sorted(fuentes))}"
