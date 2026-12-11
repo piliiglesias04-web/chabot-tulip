@@ -6,11 +6,12 @@ from datetime import date
 
 import streamlit as st
 from google import genai
-from google.genai import types
+from google.genai import errors, types
 
 TITULO = "Asistente de consultas"
 STORE = "chatbot-publico"
 MODELO = "gemini-3.8-flash"
+RESPALDO = "gemini-3.5-flash-lite"  # si el principal está saturado
 MAX_POR_SESION = 20
 MAX_POR_DIA = 500  # tope global para cuidar el presupuesto
 NO_SE = "No encontré esa información en los documentos cargados."
@@ -66,6 +67,25 @@ def subir(archivo):
         os.remove(tmp.name)
 
 
+def generar(historial):
+    config = types.GenerateContentConfig(
+        system_instruction=INSTRUCCIONES,
+        tools=[types.Tool(file_search=types.FileSearch(
+            file_search_store_names=[store_name]))],
+    )
+    intentos = [MODELO, MODELO, RESPALDO, RESPALDO]
+    for i, modelo in enumerate(intentos):
+        try:
+            return client.models.generate_content(
+                model=modelo, contents=historial, config=config)
+        except errors.APIError as e:
+            ultimo = i == len(intentos) - 1
+            if e.code not in (429, 500, 503) or ultimo:
+                raise
+            print(f"Reintentando ({modelo}: {e.code})", flush=True)
+            time.sleep(2 * (i + 1))
+
+
 def responder(mensajes):
     historial = [
         types.Content(
@@ -74,15 +94,7 @@ def responder(mensajes):
         )
         for m in mensajes[-7:]
     ]
-    r = client.models.generate_content(
-        model=MODELO,
-        contents=historial,
-        config=types.GenerateContentConfig(
-            system_instruction=INSTRUCCIONES,
-            tools=[types.Tool(file_search=types.FileSearch(
-                file_search_store_names=[store_name]))],
-        ),
-    )
+    r = generar(historial)
     meta = r.candidates[0].grounding_metadata if r.candidates else None
     chunks = (meta.grounding_chunks if meta else None) or []
     fuentes = sorted({c.retrieved_context.title for c in chunks
