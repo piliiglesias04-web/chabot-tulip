@@ -12,7 +12,6 @@ from google.genai import errors, types
 TITULO = "Asistente de consultas"
 STORE = "chatbot-publico"
 MODELO = "gemini-3.5-flash-lite"  # rápido
-RESPALDO = "gemini-3.8-flash"  # si el principal está saturado
 MAX_POR_SESION = 20
 MAX_POR_DIA = 500  # tope global para cuidar el presupuesto
 NO_SE = "No encontré esa información en los documentos cargados."
@@ -26,7 +25,10 @@ st.set_page_config(page_title=TITULO, page_icon="💬")
 
 @st.cache_resource
 def conectar():
-    client = genai.Client(api_key=st.secrets["GEMINI_API_KEY"])
+    client = genai.Client(
+        api_key=st.secrets["GEMINI_API_KEY"],
+        http_options=types.HttpOptions(timeout=40000),  # corta lo que pase de 40 s
+    )
     for store in client.file_search_stores.list():
         if store.display_name == STORE:
             return client, store.name
@@ -83,7 +85,7 @@ def config_gen(pensar):
 
 def stream_respuesta(historial, fuentes):
     """Va entregando el texto a medida que llega; junta las fuentes."""
-    intentos = [MODELO, RESPALDO, MODELO, RESPALDO]
+    intentos = [MODELO] * 4  # mismo modelo rápido, con esperas crecientes
     pensar = True
     i = 0
     while i < len(intentos):
@@ -119,7 +121,7 @@ def stream_respuesta(historial, fuentes):
                 raise
             print(f"Reintentando ({modelo}: {e.code} a los {time.time() - t0:.1f}s)",
                   flush=True)
-            time.sleep(1)
+            time.sleep((4 if e.code == 429 else 2) * (i + 1))
             i += 1
 
 
