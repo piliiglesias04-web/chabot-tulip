@@ -1,4 +1,4 @@
--- Ejecutar UNA vez en la base (Supabase > SQL Editor). Reemplazar la contraseña del rol lector.
+-- OPCIONAL (endurecimiento). La app crea sus tablas sola al cargar el Excel en /admin. Ejecutar esto solo para crear el rol de solo lectura "lector" (y usar su cadena en DATABASE_URL_RO).
 create table if not exists vehiculos (
   cantidad integer, cuenta_comercial text, cuenta_destinataria text, pais text, vin text,
   modelo text, version text, pfg text, orden_comercial text, color_mno text, color_criterio text,
