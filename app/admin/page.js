@@ -25,12 +25,22 @@ export default function Admin() {
     setSubiendo(false);
   }
   if (!ok) {
-    return (<form className="card" onSubmit={entrar}><h1>Administración</h1>
-      <input type="password" placeholder="Clave de administrador" value={clave} onChange={(e) => setClave(e.target.value)} />
-      {estado && <div className="err">{estado}</div>}<button>Entrar</button></form>);
+    return (
+      <div className="acceso"><form onSubmit={entrar}>
+        <h1 className="marca">Administración</h1>
+        <input className="campo" type="password" placeholder="Clave de administrador" aria-label="Clave de administrador" value={clave} onChange={(e) => setClave(e.target.value)} autoFocus />
+        {estado && <div className="err" role="alert">{estado}</div>}
+        <button className="boton">Entrar</button>
+      </form></div>
+    );
   }
-  return (<form className="card" onSubmit={subir}><h1>Cargar Excel</h1>
-    <p>Reemplaza toda la base por el contenido del archivo.</p>
-    <input type="file" name="archivo" accept=".xlsx" />
-    <button disabled={subiendo}>Subir</button>{estado && <div>{estado}</div>}</form>);
+  return (
+    <div className="acceso"><form onSubmit={subir}>
+      <h1 className="marca">Cargar Excel</h1>
+      <p>Reemplaza toda la base por el contenido del archivo.</p>
+      <input type="file" name="archivo" accept=".xlsx" aria-label="Archivo Excel" />
+      <button className="boton" disabled={subiendo}>{subiendo ? 'Subiendo…' : 'Subir'}</button>
+      {estado && <div className={estado.startsWith('Listo') ? 'ok' : 'err'} role="status">{estado}</div>}
+    </form></div>
+  );
 }

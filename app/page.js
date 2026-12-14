@@ -1,10 +1,12 @@
 'use client';
 import { useState, useRef, useEffect } from 'react';
+import Markdown from './Markdown';
 
 const SUGERENCIAS = [
   '¿Cuántos vehículos hay por país?',
   '¿Cuántos autos están sin facturar?',
-  'Buscá un vehículo por su VIN (pegalo en la pregunta)',
+  '¿Cuántos vehículos hay por modelo?',
+  'Buscar un vehículo por su VIN',
 ];
 
 export default function Pagina() {
@@ -58,26 +60,41 @@ export default function Pagina() {
 
   if (!logueado) {
     return (
-      <form className="card" onSubmit={entrar}>
-        <h1>Tulip</h1>
-        <input type="password" placeholder="Clave de acceso" value={clave} onChange={(e) => setClave(e.target.value)} autoFocus />
-        {errorLogin && <div className="err">{errorLogin}</div>}
-        <button type="submit">Entrar</button>
-      </form>
+      <div className="acceso">
+        <form onSubmit={entrar}>
+          <h1 className="marca">Tulip</h1>
+          <p>Consultá la base de vehículos.</p>
+          <input className="campo" type="password" placeholder="Clave de acceso" aria-label="Clave de acceso" value={clave} onChange={(e) => setClave(e.target.value)} autoFocus />
+          {errorLogin && <div className="err" role="alert">{errorLogin}</div>}
+          <button className="boton" type="submit">Entrar</button>
+        </form>
+      </div>
     );
   }
   return (
-    <main>
-      <h1>Tulip — consultas de vehículos</h1>
-      <div className="msgs">
-        {!msgs.length && <div className="sug">{SUGERENCIAS.map((s) => <button key={s} onClick={() => enviar(s)}>{s}</button>)}</div>}
-        {msgs.map((m, i) => <div key={i} className={`m ${m.role === 'user' ? 'u' : 'a'}`}>{m.text || '…'}</div>)}
+    <div className="app">
+      <header className="barra"><span className="marca">Tulip</span><span>Base de vehículos</span></header>
+      <main className="msgs" aria-live="polite">
+        {!msgs.length && (
+          <section className="vacio">
+            <h1>¿Qué querés saber de la flota?</h1>
+            <div className="sug">{SUGERENCIAS.map((s) => <button key={s} onClick={() => enviar(s)}>{s}</button>)}</div>
+          </section>
+        )}
+        {msgs.map((m, i) => m.role === 'user'
+          ? <div key={i} className="m u">{m.text}</div>
+          : <div key={i} className="m a">{m.text ? <Markdown texto={m.text} /> : <div className="pensando" role="status" aria-label="Consultando la base" />}</div>)}
         <div ref={fin} />
+      </main>
+      <div className="entrada">
+        <form onSubmit={(e) => { e.preventDefault(); enviar(); }}>
+          <input type="text" placeholder="Preguntá por un vehículo, un país, una fecha…" aria-label="Pregunta" value={texto} onChange={(e) => setTexto(e.target.value)} maxLength={1500} />
+          <button className="enviar" disabled={cargando || !texto.trim()} aria-label="Enviar pregunta">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="square"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
+          </button>
+        </form>
+        <p className="pie">Respuestas generadas con IA a partir de la base cargada. Verificá los datos críticos.</p>
       </div>
-      <form className="in" onSubmit={(e) => { e.preventDefault(); enviar(); }}>
-        <input type="text" placeholder="Preguntá sobre la base…" value={texto} onChange={(e) => setTexto(e.target.value)} maxLength={1500} />
-        <button disabled={cargando}>Enviar</button>
-      </form>
-    </main>
+    </div>
   );
 }
