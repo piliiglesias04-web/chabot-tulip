@@ -54,6 +54,14 @@ test('tope de rondas: no entra en bucle infinito', async () => {
   const ia = iaFalsa([pide, pide, pide, pide, pide]);
   const out = [];
   for await (const t of responder([{ role: 'user', text: 'x' }], { ai: ia, modelo: 'm', ejecutar: async () => ({ filas: [] }) })) out.push(t);
-  assert.equal(ia.llamadas.length, 4);
+  assert.equal(ia.llamadas.length, 5);
   assert.match(out.join(''), /No pude completar/);
+});
+
+test('tras 4 consultas todavía hay una vuelta final para redactar la respuesta', async () => {
+  const pide = [{ functionCall: { name: 'consultar_sql', args: { sql: 'select 1' } } }];
+  const ia = iaFalsa([pide, pide, pide, pide, [{ text: 'Respuesta final' }]]);
+  const out = [];
+  for await (const t of responder([{ role: 'user', text: 'x' }], { ai: ia, modelo: 'm', ejecutar: async () => ({ filas: [] }) })) out.push(t);
+  assert.equal(out.join(''), 'Respuesta final');
 });
