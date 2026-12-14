@@ -14,6 +14,11 @@ STORE = "chatbot-publico"
 MODELO = "gemini-3.5-flash-lite"  # rápido
 MAX_POR_SESION = 20
 MAX_POR_DIA = 500  # tope global para cuidar el presupuesto
+PREFIJO_1 = "Buscá en los documentos cargados y respondé esta consulta: "
+PREFIJO_2 = (
+    "Buscá en los documentos cargados usando palabras clave y sinónimos de esta "
+    "consulta (probá más de una búsqueda) y respondé: "
+)
 NO_SE = "No encontré esa información en los documentos cargados."
 INSTRUCCIONES = (
     "Sos el asistente de consultas de la organización dueña de los documentos cargados. "
@@ -82,12 +87,12 @@ def config_gen(pensar):
         system_instruction=INSTRUCCIONES,
         max_output_tokens=600,
         tools=[types.Tool(file_search=types.FileSearch(
-            file_search_store_names=[store_name]))],
+            file_search_store_names=[store_name], top_k=12))],
         **kw,
     )
 
 
-def stream_respuesta(historial, fuentes):
+def stream_respuesta(historial, fuentes, consultas):
     """Va entregando el texto a medida que llega; junta las fuentes."""
     intentos = [MODELO] * 4  # mismo modelo rápido, con esperas crecientes
     pensar = True
@@ -104,6 +109,7 @@ def stream_respuesta(historial, fuentes):
                     continue
                 cand = ch.candidates[0]
                 meta = cand.grounding_metadata
+                consultas.update(getattr(meta, "retrieval_queries", None) or [])
                 for c in (meta.grounding_chunks if meta else None) or []:
                     if c.retrieved_context and c.retrieved_context.title:
                         fuentes.add(c.retrieved_context.title)
@@ -129,7 +135,7 @@ def stream_respuesta(historial, fuentes):
             i += 1
 
 
-def historial_de(mensajes):
+def historial_de(mensajes, prefijo):
     historial = [
         types.Content(
             role="user" if m["role"] == "user" else "model",
@@ -139,7 +145,7 @@ def historial_de(mensajes):
     ]
     # la última consulta lleva una orden explícita de buscar en los documentos
     ultimo = historial[-1].parts[0]
-    ultimo.text = f"Buscá en los documentos cargados y respondé esta consulta: {ultimo.text}"
+    ultimo.text = f"{prefijo}{ultimo.text}"
     return historial
 
 
@@ -199,11 +205,19 @@ if pregunta := st.chat_input("Escribí tu consulta", max_chars=1000):
     with st.chat_message("assistant"):
         lugar = st.empty()
         lugar.markdown("Buscando...")
-        fuentes, texto = set(), ""
-        try:
-            for trozo in stream_respuesta(historial_de(mensajes), fuentes):
+        def generar_texto(prefijo):
+            fuentes, consultas, texto = set(), set(), ""
+            for trozo in stream_respuesta(historial_de(mensajes, prefijo), fuentes, consultas):
                 texto += trozo
                 lugar.markdown(texto + " ▌")
+            return texto, fuentes, consultas
+
+        try:
+            texto, fuentes, consultas = generar_texto(PREFIJO_1)
+            if not fuentes:  # un segundo intento, con otras palabras de búsqueda
+                print(f"REINTENTO BUSQUEDA: {pregunta} | CONSULTAS: {sorted(consultas)}", flush=True)
+                lugar.markdown("Buscando de nuevo...")
+                texto, fuentes, consultas = generar_texto(PREFIJO_2)
         except Exception as e:
             mensajes.pop()
             print(f"ERROR: {e}", flush=True)
@@ -218,7 +232,8 @@ if pregunta := st.chat_input("Escribí tu consulta", max_chars=1000):
                 st.error("No pude responder ahora. Probá de nuevo.")
             st.stop()
         if not fuentes or not texto.strip():
-            print(f"SIN RESPUESTA: {pregunta} | TEXTO: {texto[:150]!r}", flush=True)
+            print(f"SIN RESPUESTA: {pregunta} | TEXTO: {texto[:150]!r} | "
+                  f"CONSULTAS: {sorted(consultas)}", flush=True)
             texto = NO_SE
         else:
             texto = f"{texto}\n\n**Fuentes:** {', '.join(sorted(fuentes))}"
