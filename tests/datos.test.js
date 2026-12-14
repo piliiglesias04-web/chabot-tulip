@@ -74,3 +74,10 @@ test('seguridad: transacción read only impide escribir aunque el validador fall
   await assert.rejects(c.query("insert into vehiculos (vin) values ('x')"));
   await c.query('rollback');
 });
+
+test('guard: EXTRACT y SUBSTR se aceptan, una tabla ajena sigue rechazada', () => {
+  assert.equal(validarSQL("select count(*) from vehiculos where extract(year from fecha_lanzamiento) = 2027").ok, true);
+  assert.equal(validarSQL("select count(*) from vehiculos where substr(vin,4,3) = 'ABC'").ok, true);
+  assert.equal(validarSQL("select extract(year from fecha_lanzamiento) from usuarios").ok, false);
+  assert.equal(validarSQL("select 1 from vehiculos where extract(year from fecha_lanzamiento) = 2027 and 1 in (select 1 from pg_user)").ok, false);
+});
