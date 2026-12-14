@@ -11,7 +11,7 @@ from google.genai import errors, types
 
 TITULO = "Asistente de consultas"
 STORE = "chatbot-publico"
-MODELO = "gemini-3.5-flash-lite"  # rápido
+MODELO = st.secrets.get("MODELO", "gemini-3.5-flash-lite")  # se puede cambiar en Secrets
 MAX_POR_SESION = 20
 MAX_POR_DIA = 500  # tope global para cuidar el presupuesto
 PREFIJO_1 = "Buscá en los documentos cargados y respondé esta consulta: "
